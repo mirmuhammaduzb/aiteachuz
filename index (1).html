@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Obby: birga sakraymiz</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{overflow:hidden;background:#6cc4f5;font:16px system-ui,sans-serif;color:#17233b;touch-action:none}
+canvas{display:block}
+.box{position:fixed;background:#fff;border:3px solid #17233b;border-radius:10px;padding:12px}
+#menu{left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,340px);display:grid;gap:10px}
+input,button{font:inherit;padding:10px;border:2px solid #17233b;border-radius:8px;width:100%}
+button{background:#ffd23f;font-weight:700;cursor:pointer}
+#info{left:8px;top:8px;padding:8px 12px}
+#chat{right:8px;top:8px;width:min(46vw,240px);padding:8px;font-size:14px}
+#log{max-height:90px;overflow:auto;overflow-wrap:anywhere}
+#chat input{padding:5px;margin-top:4px}
+#joy{position:fixed;left:24px;bottom:30px;width:120px;height:120px;border-radius:50%;background:#fff6;border:3px solid #17233b}
+#knob{position:absolute;left:35px;top:35px;width:44px;height:44px;border-radius:50%;background:#17233b}
+#jump{position:fixed;right:24px;bottom:40px;width:90px;height:90px;border-radius:50%}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="menu" class="box">
+  <h2>Obby: birga sakraymiz</h2>
+  <input id="name" placeholder="Ismingiz" maxlength="12">
+  <button id="make">Xona yaratish</button>
+  <input id="code" placeholder="Xona kodi" inputmode="numeric" maxlength="5">
+  <button id="join">Xonaga qo'shilish</button>
+  <p id="msg"></p>
+</div>
+<div id="info" class="box" hidden></div>
+<div id="chat" class="box" hidden><div id="log"></div><input id="say" placeholder="Xabar, keyin Enter" maxlength="80"></div>
+<div id="joy" hidden><div id="knob"></div></div>
+<button id="jump" hidden>Sakra</button>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x6cc4f5);
+const cam=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,500);
+const ren=new THREE.WebGLRenderer({antialias:true});
+ren.setSize(innerWidth,innerHeight);
+document.body.prepend(ren.domElement);
+onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight)};
+scene.add(new THREE.HemisphereLight(0xffffff,0x445566,1));
+
+function cube(w,h,d,color){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color}));
+  scene.add(m);return m;
+}
+// Platformalar: [x, y(tepa sathi), z, eni, bo'yi]
+const P=[[0,0,0,12,12],[0,0,-10,4,4],[3,1,-15,3,3],[-1,2,-20,3,3],[-5,3,-25,3,3],[-1,3,-31,6,3],
+[4,4,-36,2,2],[0,5,-40,2,2],[-4,6,-44,2,2],[0,6,-50,3,3],[0,7,-55,1.5,1.5],[0,8,-60,1.5,1.5],[0,8,-70,10,10]];
+const colors=[0xff6b6b,0xffd23f,0x52d17c,0x9b7bff];
+P.forEach(([x,y,z,w,d],i)=>cube(w,1,d,i==P.length-1?0xffffff:colors[i%4]).position.set(x,y-.5,z));
+
+const me={x:0,y:0,z:2,vy:0,ground:true,cp:0,done:false,color:Math.random()*0xffffff|0};
+const others={}; // id -> {mesh, target}
+let peer,conns=[],host=false,playing=false,myName="",started=0;
+
+function avatar(color,name){
+  const g=new THREE.Group();
+  const body=cube(.8,1,.5,color);body.position.y=.5;
+  const head=cube(.6,.6,.6,0xffd9a0);head.position.y=1.3;
+  const c=document.createElement("canvas");c.width=256;c.height=64;
+  const t=c.getContext("2d");t.font="bold 36px sans-serif";t.textAlign="center";t.fillStyle="#17233b";t.fillText(name,128,44);
+  const tag=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)}));
+  tag.scale.set(3,.75,1);tag.position.y=2.1;
+  g.add(body,head,tag);scene.add(g);return g;
+}
+const mine=avatar(me.color,"Siz");
+
+function log(text){const p=document.createElement("p");p.textContent=text;$("log").append(p);$("log").scrollTop=1e6}
+function remove(id){if(others[id]){scene.remove(others[id].mesh);delete others[id]}}
+function send(d,skip){conns.forEach(c=>{if(c!==skip&&c.open)c.send(d)})}
+function receive(d,from){
+  if(host)send(d,from); // xona egasi xabarni boshqalarga uzatadi
+  if(d.t=="pos"){
+    let o=others[d.id];
+    if(!o){o=others[d.id]={mesh:avatar(d.color,d.name)};o.mesh.position.set(d.x,d.y,d.z)}
+    o.target=d;o.mesh.rotation.y=d.r;
+  }
+  if(d.t=="chat")log(d.text);
+  if(d.t=="bye")remove(d.id);
+}
+function wire(c){
+  conns.push(c);
+  c.on("data",d=>receive(d,c));
+  c.on("close",()=>{
+    conns=conns.filter(x=>x!==c);
+    if(host){remove(c.peer);send({t:"bye",id:c.peer})}
+    else log("Xona yopildi. Sahifani yangilang.");
+  });
+}
+function start(code){
+  playing=true;started=Date.now();
+  $("menu").hidden=true;$("info").hidden=$("chat").hidden=false;
+  $("info").dataset.code=code;
+  if("ontouchstart" in window)$("joy").hidden=$("jump").hidden=false;
+}
+function connect(isHost){
+  myName=$("name").value.trim()||"Mehmon";
+  const code=isHost?String(10000+Math.random()*90000|0):$("code").value.trim();
+  if(!isHost&&code.length!=5){$("msg").textContent="5 xonali kodni yozing.";return}
+  host=isHost;$("msg").textContent="Ulanmoqda...";
+  if(peer)peer.destroy();
+  peer=isHost?new Peer("obby-uz-"+code):new Peer();
+  peer.on("error",e=>$("msg").textContent=e.type=="peer-unavailable"?"Bunday xona yo'q. Kodni tekshiring.":"Ulanmadi ("+e.type+"). Qayta urinib ko'ring.");
+  peer.on("open",()=>{
+    if(isHost){peer.on("connection",wire);start(code)}
+    else{const c=peer.connect("obby-uz-"+code);c.on("open",()=>{wire(c);start(code)})}
+  });
+}
+$("make").onclick=()=>connect(true);
+$("join").onclick=()=>connect(false);
+
+// Boshqaruv
+const keys={};let joyX=0,joyY=0,joyId=null,dragId=null,lastX=0,yaw=0;
+const typing=()=>document.activeElement.tagName=="INPUT";
+onkeydown=e=>{if(!typing()){keys[e.code]=true;if(e.code=="Space")e.preventDefault()}};
+onkeyup=e=>keys[e.code]=false;
+$("say").onkeydown=e=>{
+  if(e.key!="Enter"||!e.target.value.trim())return;
+  const text=myName+": "+e.target.value.trim();
+  log(text);send({t:"chat",text});e.target.value="";e.target.blur();
+};
+function joy(e){
+  const r=$("joy").getBoundingClientRect();
+  let x=(e.clientX-r.left-60)/50,y=(e.clientY-r.top-60)/50;
+  const l=Math.max(1,Math.hypot(x,y));joyX=x/l;joyY=y/l;
+  $("knob").style.transform=`translate(${joyX*40}px,${joyY*40}px)`;
+}
+$("joy").onpointerdown=e=>{joyId=e.pointerId;joy(e)};
+ren.domElement.onpointerdown=e=>{dragId=e.pointerId;lastX=e.clientX;$("say").blur()};
+onpointermove=e=>{
+  if(e.pointerId===joyId)joy(e);
+  if(e.pointerId===dragId){yaw-=(e.clientX-lastX)*.008;lastX=e.clientX}
+};
+onpointerup=onpointercancel=e=>{
+  if(e.pointerId===joyId){joyId=null;joyX=joyY=0;$("knob").style.transform=""}
+  if(e.pointerId===dragId)dragId=null;
+};
+$("jump").onpointerdown=()=>keys.Space=true;
+$("jump").onpointerup=$("jump").onpointercancel=()=>keys.Space=false;
+
+function update(dt){
+  let x=joyX+!!(keys.KeyD||keys.ArrowRight)-!!(keys.KeyA||keys.ArrowLeft);
+  let z=joyY+!!(keys.KeyS||keys.ArrowDown)-!!(keys.KeyW||keys.ArrowUp);
+  const l=Math.max(1,Math.hypot(x,z));x/=l;z/=l;
+  const dx=x*Math.cos(yaw)+z*Math.sin(yaw),dz=z*Math.cos(yaw)-x*Math.sin(yaw);
+  me.x+=dx*7*dt;me.z+=dz*7*dt;
+  if(dx||dz)mine.rotation.y=Math.atan2(dx,dz);
+  if(keys.Space&&me.ground){me.vy=9;me.ground=false}
+  const oldY=me.y;
+  me.vy-=22*dt;me.y+=me.vy*dt;me.ground=false;
+  P.forEach(([px,py,pz,w,d],i)=>{
+    if(Math.abs(me.x-px)<w/2+.3&&Math.abs(me.z-pz)<d/2+.3&&me.vy<=0&&oldY>=py-.01&&me.y<=py){
+      me.y=py;me.vy=0;me.ground=true;
+      if((i==5||i==9)&&i>me.cp)me.cp=i;
+      if(i==P.length-1&&!me.done){
+        me.done=true;
+        const text=myName+" marraga yetdi: "+((Date.now()-started)/1000).toFixed(1)+" soniya";
+        log(text);send({t:"chat",text});
+      }
+    }
+  });
+  if(me.y<-10){const c=P[me.cp];me.x=c[0];me.y=c[1];me.z=c[2];me.vy=0}
+}
+
+let last=performance.now();
+function loop(now){
+  const dt=Math.min((now-last)/1000,.033);last=now;
+  if(playing){
+    update(dt);
+    $("info").textContent="Kod: "+$("info").dataset.code+" | O'yinchilar: "+(Object.keys(others).length+1);
+  }
+  mine.position.set(me.x,me.y,me.z);
+  for(const o of Object.values(others))o.mesh.position.lerp(new THREE.Vector3(o.target.x,o.target.y,o.target.z),.25);
+  cam.position.set(me.x+Math.sin(yaw)*8,me.y+5,me.z+Math.cos(yaw)*8);
+  cam.lookAt(me.x,me.y+1,me.z);
+  ren.render(scene,cam);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+setInterval(()=>{
+  if(playing)send({t:"pos",id:peer.id,name:myName,color:me.color,x:me.x,y:me.y,z:me.z,r:mine.rotation.y});
+},60);
+</script>
+</body>
+</html>
