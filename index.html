@@ -23,7 +23,7 @@ button{background:#ffcb2b;box-shadow:0 4px 0 #b98700;cursor:pointer}
 <div id="menu" class="box mid">
 <h2>Kubik Dunyo</h2>
 <input id="name" placeholder="Ismingiz" maxlength="12">
-<select id="mode"><option value="0">Obby: to'siqlar</option><option value="1">Tanga yig'ish</option><option value="2">Yo'qolar pol</option></select>
+<select id="mode"><option value="0">Obby: to'siqlar</option><option value="1">Tanga yig'ish</option><option value="2">Yo'qolar pol</option><option value="3">Mashina poygasi</option><option value="4">Erkin haydash</option></select>
 <button id="make">Xona yaratish</button>
 <input id="code" placeholder="Xona kodi" inputmode="numeric" maxlength="5">
 <button id="join">Xonaga qo'shilish</button>
@@ -67,7 +67,7 @@ mesh(B(400,1,400),0x2f9be0,scene,0,-14,0);
 for(let i=0;i<25;i++){const g=mesh(S(2),0xffffff,scene,Math.random()*120-60,14+Math.random()*10,Math.random()*-120+30);g.scale.set(2,.6,1);g.castShadow=false}
 
 // O'yinlar
-let mode=0,P=[],coins=[],cp=0,score=0,done=false,started=Date.now();
+let mode=0,speed=0,lap=0,next=1,blocks=[],ring,P=[],coins=[],cp=0,score=0,done=false,started=Date.now();
 const world=new THREE.Group();scene.add(world);
 function plat(x,y,z,w,d,color){
   const g=new THREE.Group();g.position.set(x,y,z);world.add(g);
@@ -75,7 +75,8 @@ function plat(x,y,z,w,d,color){
   P.push({x,y,z,w,d,g,t:0});
 }
 function load(m){
-  mode=m;world.clear();P=[];coins=[];cp=score=0;done=false;started=Date.now();
+  mode=m;world.clear();P=[];coins=[];cp=score=0;done=false;started=Date.now();blocks=[];lap=0;next=1;ring=null;
+  $("jump").textContent=m>2?"Tormoz":"Sakra";$("run").textContent=m>2?"Nitro":"Yugur";
   const col=[0xff6b6b,0xffcb2b,0x45cf7a,0x9b7bff];
   if(m==0)[[0,0,0,12],[0,0,-10,4],[3,1,-15,3],[-1,2,-20,3],[-5,3,-25,3],[-1,3,-31,5],[4,4,-36,2],[0,5,-40,2],[-4,6,-44,2],[0,6,-50,3],[0,7,-55,1.5],[0,8,-60,1.5],[0,8,-70,10]]
     .forEach(([x,y,z,w],i)=>plat(x,y,z,w,w,col[i%4]));
@@ -88,10 +89,30 @@ function load(m){
     }
   }
   if(m==2)for(let i=0;i<64;i++)plat((i%8-3.5)*2.5,0,(Math.floor(i/8)-3.5)*2.5,2.3,2.3,col[(i+Math.floor(i/8))%4]);
+  if(m==3){
+    plat(0,0,0,130,130,0x45cf7a);
+    for(let i=0;i<90;i++){
+      const a=i/90*Math.PI*2,x=40*Math.cos(a),z=25*Math.sin(a),r=Math.atan2(-40*Math.sin(a),25*Math.cos(a));
+      mesh(B(10,.04,3.4),0x555b66,world,x,.03,z).rotation.y=r;
+      if(i%3==0)for(const k of[-1,1])mesh(B(.5,.5,1.5),i%2?0xff3b3b:0xffffff,world,x+k*5.3*Math.cos(r),.25,z-k*5.3*Math.sin(r)).rotation.y=r;
+    }
+    for(let i=0;i<8;i++)mesh(B(1.2,.06,.8),i%2?0x111111:0xffffff,world,35.8+i*1.2,.07,0);
+    ring=mesh(new THREE.TorusGeometry(5,.3,8,24),0xffd700,world,0,1,25);ring.rotation.y=Math.PI/2;
+  }
+  if(m==4){
+    plat(0,0,0,160,160,0x6b7280);
+    for(let i=-3;i<=3;i++)for(let j=-3;j<=3;j++){
+      if(!i&&!j)continue;
+      const x=i*20,z=j*20,h=4+Math.abs(i*7+j*3)%9;
+      mesh(B(8,h,8),col[(i+j+8)%4],world,x,h/2,z);mesh(B(8.4,.4,8.4),0xffffff,world,x,h,z);blocks.push({x,z});
+    }
+  }
   spawn();$("mode2").value=m;
 }
 const me={x:0,y:2,z:0,vy:0,ground:false,r:0,moving:0,dance:0};
-function spawn(){const c=mode==0?P[cp]:{x:0,y:0,z:0};Object.assign(me,{x:c.x+Math.random()*2-1,y:c.y+2,z:c.z,vy:0})}
+function spawn(){speed=0;
+  if(mode>2){Object.assign(me,{x:(mode==3?40:0)+Math.random()*6-3,y:.1,z:0,vy:0,r:0});yaw=Math.PI;return}
+  const c=mode==0?P[cp]:{x:0,y:0,z:0};Object.assign(me,{x:c.x+Math.random()*2-1,y:c.y+2,z:c.z,vy:0})}
 
 // Qahramon
 function avatar(color,hat,name){
@@ -108,13 +129,19 @@ function avatar(color,hat,name){
   const cv=document.createElement("canvas");cv.width=256;cv.height=64;
   const t=cv.getContext("2d");t.font="bold 34px sans-serif";t.textAlign="center";t.lineWidth=6;t.strokeStyle="#fff";t.strokeText(name,128,44);t.fillStyle="#1d2150";t.fillText(name,128,44);
   const tag=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv)}));tag.scale.set(3,.75,1);tag.position.y=2.9;g.add(tag);
-  g.userData={body,limbs};scene.add(g);return g;
+  const car=new THREE.Group();g.add(car);
+  mesh(B(1.7,.5,2.8),color,car,0,.55,0);mesh(B(1.5,.45,.12),0x9fdcff,car,0,1,.75);mesh(B(1.6,.2,.3),color,car,0,1.05,-1.3);
+  for(const x of[-.9,.9])for(const z of[-.95,.95])mesh(C(.38,.38,.3),0x222222,car,x,.38,z).rotation.z=Math.PI/2;
+  for(const x of[-.55,.55])mesh(B(.35,.18,.08),0xfff6a0,car,x,.62,1.41);
+  g.userData={body,limbs,car};scene.add(g);return g;
 }
 function anim(g,moving,dance,now){
   const {body,limbs}=g.userData,s=moving?Math.sin(now*.012*moving)*.8:0;
   limbs[0].rotation.x=s;limbs[1].rotation.x=-s;limbs[2].rotation.x=-s;limbs[3].rotation.x=s;
   limbs[2].rotation.z=dance?-2.4:0;limbs[3].rotation.z=dance?2.4:0;
   body.rotation.y=dance?Math.sin(now*.008)*1.2:0;
+  const drive=mode>2;g.userData.car.visible=drive;body.position.y=drive?.15:0;
+  if(drive){limbs[0].rotation.x=limbs[1].rotation.x=-1.5;limbs[2].rotation.x=limbs[3].rotation.x=-1.2;limbs[2].rotation.z=limbs[3].rotation.z=0;body.rotation.y=0}
 }
 
 // Sozlamalar
@@ -204,9 +231,29 @@ function update(dt){
   let x=joyX+!!(keys.KeyD||keys.ArrowRight)-!!(keys.KeyA||keys.ArrowLeft),z=joyY+!!(keys.KeyS||keys.ArrowDown)-!!(keys.KeyW||keys.ArrowUp);
   const l=Math.max(1,Math.hypot(x,z)),sp=keys.ShiftLeft?11:7;x/=l;z/=l;
   const dx=x*Math.cos(yaw)+z*Math.sin(yaw),dz=z*Math.cos(yaw)-x*Math.sin(yaw);
+  if(mode<3){
   me.x+=dx*sp*dt;me.z+=dz*sp*dt;me.moving=dx||dz?(sp>7?1.5:1):0;
   if(me.moving){me.r=Math.atan2(dx,dz);me.dance=false}
   if(keys.Space&&me.ground){me.vy=9.5;me.ground=false;beep(440)}
+  }else{
+    let max=keys.ShiftLeft?30:20;
+    if(mode==3&&Math.abs(Math.hypot(me.x/40,me.z/25)-1)>.2)max=9;
+    speed+=-z*(keys.ShiftLeft?24:16)*dt;speed*=Math.pow(keys.Space?.08:.6,dt);
+    speed=Math.max(-8,Math.min(max,speed));
+    me.r-=x*2.4*dt*Math.max(-1,Math.min(1,speed/6));
+    const ox=me.x,oz=me.z;me.x+=Math.sin(me.r)*speed*dt;me.z+=Math.cos(me.r)*speed*dt;
+    if(blocks.some(k=>Math.abs(me.x-k.x)<5&&Math.abs(me.z-k.z)<5)){me.x=ox;me.z=oz;speed*=-.3;beep(120)}
+    me.moving=0;me.dance=false;
+    if(dragId===null){const d=me.r+Math.PI-yaw;yaw+=Math.atan2(Math.sin(d),Math.cos(d))*Math.min(1,dt*4)}
+    if(ring){
+      if(Math.hypot(me.x-ring.position.x,me.z-ring.position.z)<8){
+        beep(700);
+        if(next==0){lap++;if(lap==3&&!done){done=true;say((set("name")||"Mehmon")+" poygani tugatdi: "+((Date.now()-started)/1000).toFixed(1)+" s")}}
+        next=(next+1)%4;
+        const q=next*Math.PI/2;ring.position.set(40*Math.cos(q),1,25*Math.sin(q));ring.rotation.y=next%2?Math.PI/2:0;
+      }
+    }
+  }
   const old=me.y;me.vy-=22*dt;me.y+=me.vy*dt;me.ground=false;
   P.forEach((p,i)=>{
     if(p.g.visible&&Math.abs(me.x-p.x)<p.w/2+.3&&Math.abs(me.z-p.z)<p.d/2+.3&&me.vy<=0&&old>=p.y-.01&&me.y<=p.y){
@@ -238,7 +285,7 @@ function loop(now){
   const dt=Math.min((now-last)/1000,.033);last=now;
   if(playing){
     update(dt);
-    $("info").textContent="Kod: "+code+" | 👥 "+(Object.keys(others).length+1)+(mode==1?" | 🪙 "+score+"/"+coins.length:"");
+    $("info").textContent="Kod: "+code+" | 👥 "+(Object.keys(others).length+1)+(mode==1?" | 🪙 "+score+"/"+coins.length:"")+(mode==3?" | Aylana "+Math.min(lap,3)+"/3":"")+(mode>2?" | "+Math.round(Math.abs(speed)*5)+" km/soat":"");
   }
   mine.position.set(me.x,me.y,me.z);mine.rotation.y=me.r;anim(mine,me.moving,me.dance,now);
   for(const {mesh:m,d} of Object.values(others)){m.position.lerp(new THREE.Vector3(d.x,d.y,d.z),.25);m.rotation.y=d.r;anim(m,d.moving,d.dance,now)}
